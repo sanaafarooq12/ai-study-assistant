@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Upload — AI Study Assistant</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="navbar">
+  <h1>📚 AI Study Assistant</h1>
+  <div>
+    <a href="dashboard.html">← Dashboard</a>
+    <button onclick="doLogout()">Logout</button>
+  </div>
+</nav>
+
+<div class="container">
+  <div class="card">
+    <h2>📄 Upload a Note</h2>
+    <label>Note Title</label>
+    <input type="text" id="note-title" placeholder="e.g. Chemistry Chapter 3">
+    <label>Select PDF File</label>
+    <input type="file" id="pdf-file" accept=".pdf">
+    <div id="upload-msg"></div>
+    <button class="btn" id="upload-btn" onclick="uploadNote()">Upload + Generate Summary</button>
+  </div>
+
+  <div id="summary-section" style="display:none;">
+    <div class="card">
+      <h2>✅ Note Saved!</h2>
+      <p style="color:#555; margin-bottom:4px;">Here is the auto-generated summary:</p>
+      <div class="summary-box" id="summary-text"></div>
+      <div class="flex-gap">
+        <a href="dashboard.html" class="btn btn-small" style="text-decoration:none;text-align:center;">Go to Dashboard</a>
+        <button class="btn btn-small btn-green" onclick="goQuiz()">Generate Quiz</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-config.js"></script>
+<script>
+  var currentSession = null
+  var savedNoteId    = null
+
+  window.addEventListener('load', async function() {
+    currentSession = await checkAuth()
+  })
+
+  async function extractTextFromPDF(file) {
+    var lib = window['pdfjs-dist/build/pdf']
+    lib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
+    var pdf  = await lib.getDocument({ data: await file.arrayBuffer() }).promise
+    var text = ''
+    for (var i = 1; i <= pdf.numPages; i++) {
+      var page    = await pdf.getPage(i)
+      var content = await page.getTextContent()
+      text += content.items.map(function(x) { return x.str }).join(' ') + '\n'
+    }
+    return text
+  }
+
+  async function uploadNote() {
+    var title = document.getElementById('note-title').value.trim()
+    var file  = document.getElementById('pdf-file').files[0]
+    var msg   = document.getElementById('upload-msg')
+    var btn   = document.getElementById('upload-btn')
+
+    if (!title) { msg.innerHTML = '<div class="msg-error">Please enter a title.</div>'; return }
+    if (!file)  { msg.innerHTML = '<div class="msg-error">Please select a PDF file.</div>'; return }
+    if (file.type !== 'application/pdf') { msg.innerHTML = '<div class="msg-error">Only PDF files are supported.</div>'; return }
+
+    btn.disabled = true
+    btn.innerText = '⏳ Please wait...'
+    document.getElementById('summary-section').style.display = 'none'
+
+    try {
+      msg.innerHTML = '<div class="loading">📖 Reading your PDF...</div>'
+      var pdfText = await extractTextFromPDF(file)
+
+      if (!pdfText || pdfText.trim().length < 50) {
+        throw new Error('No readable text found. Scanned image PDFs are not supported.')
+      }
+
+      msg.innerHTML = '<div class="loading">✍️ Generating smart summary...</div>'
+      await new Promise(function(r) { setTimeout(r, 300) })
+
+      // Pure JS summary — no API
+      var summary = generateSummary(pdfText)
+
+      msg.innerHTML = '<div class="loading">💾 Saving your note...</div>'
+
+      var result = await db.from('notes').insert({
+        user_id: currentSession.user.id,
+        title:   title,
+        content: pdfText.substring(0, 15000),
+        summary: summary
+      }).select().single()
+
+      if (result.error) throw new Error(result.error.message)
+
+      savedNoteId = result.data.id
+      msg.innerHTML = ''
+      document.getElementById('summary-text').innerText = summary
+      document.getElementById('summary-section').style.display = 'block'
+      document.getElementById('note-title').value = ''
+      document.getElementById('pdf-file').value   = ''
+      document.getElementById('summary-section').scrollIntoView({ behavior: 'smooth' })
+
+    } catch (err) {
+      msg.innerHTML = '<div class="msg-error">❌ ' + err.message + '</div>'
+    }
+
+    btn.disabled  = false
+    btn.innerText = 'Upload + Generate Summary'
+  }
+
+  function goQuiz() {
+    if (savedNoteId) window.location.href = 'quiz.html?note=' + savedNoteId
+  }
+</script>
+</body>
+</html>

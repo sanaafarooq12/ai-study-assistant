@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chat — AI Study Assistant</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="navbar">
+  <h1>📚 AI Study Assistant</h1>
+  <div>
+    <a href="dashboard.html">← Dashboard</a>
+    <button onclick="doLogout()">Logout</button>
+  </div>
+</nav>
+
+<div class="container">
+  <div class="card">
+    <h2 id="chat-title">💬 Chat with AI</h2>
+    <p style="color:#888; margin-bottom:16px; font-size:14px;">Ask any question about your notes</p>
+    <div class="chat-box" id="chat-box">
+      <div class="msg-ai">👋 Hello! I have read your notes. Ask me anything and I will help you!</div>
+    </div>
+    <div class="chat-input-row">
+      <input type="text" id="chat-input" placeholder="Type your question..."
+             onkeydown="if(event.key==='Enter') sendMsg()">
+      <button class="btn" onclick="sendMsg()">Send</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-config.js"></script>
+<script>
+  var currentSession = null
+  var noteContent    = ''
+  var noteTitle      = ''
+  var noteId         = null
+
+  window.addEventListener('load', async function() {
+    currentSession = await checkAuth()
+    if (!currentSession) return
+
+    noteId = new URLSearchParams(window.location.search).get('note')
+    if (!noteId) { window.location.href = 'dashboard.html'; return }
+
+    var result = await db.from('notes').select('*').eq('id', noteId).single()
+    if (result.data) {
+      noteContent = result.data.content || ''
+      noteTitle   = result.data.title   || ''
+      document.getElementById('chat-title').innerText = '💬 Chat: ' + noteTitle
+    }
+  })
+
+  async function sendMsg() {
+    var input    = document.getElementById('chat-input')
+    var chatBox  = document.getElementById('chat-box')
+    var question = input.value.trim()
+    if (!question) return
+
+    input.value    = ''
+    input.disabled = true
+
+    // Show user message
+    chatBox.innerHTML += '<div class="msg-user">' + escapeHtml(question) + '</div>'
+
+    // Show thinking
+    var typingId = 'typing-' + Date.now()
+    chatBox.innerHTML += '<div class="msg-ai" id="' + typingId + '">⏳ Thinking...</div>'
+    chatBox.scrollTop = chatBox.scrollHeight
+
+    // Small delay for realism
+    await new Promise(function(r) { setTimeout(r, 400) })
+
+    // Pure JS response — no API
+    var reply = generateChatResponse(question, noteContent, noteTitle)
+    document.getElementById(typingId).innerText = reply
+
+    input.disabled = false
+    input.focus()
+    chatBox.scrollTop = chatBox.scrollHeight
+  }
+
+  function escapeHtml(text) {
+    return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+  }
+</script>
+</body>
+</html>

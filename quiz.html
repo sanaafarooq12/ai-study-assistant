@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quiz — AI Study Assistant</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="navbar">
+  <h1>📚 AI Study Assistant</h1>
+  <div>
+    <a href="dashboard.html">← Dashboard</a>
+    <button onclick="doLogout()">Logout</button>
+  </div>
+</nav>
+
+<div class="container">
+  <div id="loading-section" class="card">
+    <div class="loading">⚙️ Generating your quiz from notes... please wait</div>
+  </div>
+  <div id="quiz-section"  style="display:none;"></div>
+  <div id="result-section" style="display:none;"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-config.js"></script>
+<script>
+  var currentSession = null
+  var questions      = []
+  var userAnswers    = []
+  var noteId         = null
+
+  window.addEventListener('load', async function() {
+    currentSession = await checkAuth()
+    if (!currentSession) return
+    noteId = new URLSearchParams(window.location.search).get('note')
+    if (!noteId) { window.location.href = 'dashboard.html'; return }
+    loadQuiz()
+  })
+
+  async function loadQuiz() {
+    var result = await db.from('notes').select('*').eq('id', noteId).single()
+    if (result.error || !result.data) {
+      document.getElementById('loading-section').innerHTML =
+        '<div class="msg-error">Note not found. <a href="dashboard.html">Back to Dashboard</a></div>'
+      return
+    }
+    var note = result.data
+
+    // Small delay for UX
+    await new Promise(function(r) { setTimeout(r, 400) })
+
+    // Generate quiz with pure JS — no API
+    questions   = generateQuiz(note.content || '')
+    userAnswers = new Array(questions.length).fill(null)
+
+    if (questions.length === 0) {
+      document.getElementById('loading-section').innerHTML =
+        '<div class="msg-error">Could not generate quiz. The note content may be too short.<br><br>' +
+        '<a href="dashboard.html" class="btn" style="display:inline-block;width:auto;padding:10px 20px;text-decoration:none;">Back to Dashboard</a></div>'
+      return
+    }
+
+    showQuiz(note.title)
+  }
+
+  function showQuiz(title) {
+    document.getElementById('loading-section').style.display = 'none'
+    var section = document.getElementById('quiz-section')
+    section.style.display = 'block'
+
+    var html = '<div class="card">'
+    html += '<h2>📝 Quiz: ' + title + '</h2>'
+    html += '<p style="color:#888;margin-bottom:20px;">' + questions.length + ' questions — click the correct answer</p>'
+
+    for (var i = 0; i < questions.length; i++) {
+      var q = questions[i]
+      html += '<div class="question-box" id="q-' + i + '">'
+      html += '<p>' + (i + 1) + '. ' + q.question + '</p>'
+      for (var j = 0; j < q.options.length; j++) {
+        html += '<button class="option-btn" id="opt-' + i + '-' + j + '" onclick="selectAnswer(' + i + ',' + j + ')">'
+        html += String.fromCharCode(65 + j) + '. ' + q.options[j] + '</button>'
+      }
+      html += '</div>'
+    }
+    html += '<button class="btn" onclick="submitQuiz()" style="margin-top:10px;">Submit &amp; See Results</button>'
+    html += '</div>'
+    section.innerHTML = html
+  }
+
+  function selectAnswer(qi, oi) {
+    userAnswers[qi] = oi
+    var btns = document.getElementById('q-' + qi).querySelectorAll('.option-btn')
+    for (var k = 0; k < btns.length; k++) {
+      btns[k].style.background   = '#f5f3ff'
+      btns[k].style.borderColor  = '#e0d9ff'
+      btns[k].style.color        = '#333'
+    }
+    var sel = document.getElementById('opt-' + qi + '-' + oi)
+    sel.style.background  = '#ede9fe'
+    sel.style.borderColor = '#8b5cf6'
+    sel.style.color       = '#5b21b6'
+  }
+
+  async function submitQuiz() {
+    for (var i = 0; i < userAnswers.length; i++) {
+      if (userAnswers[i] === null) {
+        alert('Please answer all ' + questions.length + ' questions before submitting.')
+        return
+      }
+    }
+
+    var score = 0
+    for (var i = 0; i < questions.length; i++) {
+      if (userAnswers[i] === questions[i].correct) score++
+      var correctBtn = document.getElementById('opt-' + i + '-' + questions[i].correct)
+      if (correctBtn) correctBtn.classList.add('correct')
+      if (userAnswers[i] !== questions[i].correct) {
+        var wrongBtn = document.getElementById('opt-' + i + '-' + userAnswers[i])
+        if (wrongBtn) wrongBtn.classList.add('wrong')
+      }
+      var allBtns = document.getElementById('q-' + i).querySelectorAll('.option-btn')
+      for (var k = 0; k < allBtns.length; k++) allBtns[k].disabled = true
+    }
+
+    // Save result to Supabase
+    await db.from('quizzes').insert({
+      note_id:   noteId,
+      user_id:   currentSession.user.id,
+      questions: questions,
+      score:     score,
+      total:     questions.length
+    })
+
+    var pct     = Math.round(score / questions.length * 100)
+    var emoji   = pct >= 80 ? '🎉' : pct >= 60 ? '👍' : '📚'
+    var message = pct >= 80 ? 'Excellent work!' : pct >= 60 ? 'Good job! Keep practicing.' : 'Keep studying and try again!'
+
+    var rs = document.getElementById('result-section')
+    rs.style.display = 'block'
+    rs.innerHTML = '<div class="card">' +
+      '<div class="score-box"><h3>' + emoji + ' ' + score + ' / ' + questions.length + '</h3>' +
+      '<p>' + pct + '% — ' + message + '</p></div>' +
+      '<div class="flex-gap">' +
+        '<button class="btn btn-small" onclick="location.reload()">Retake Quiz</button>' +
+        '<a href="chat.html?note=' + noteId + '" class="btn btn-small btn-green" style="text-decoration:none;text-align:center;">Ask AI Questions</a>' +
+        '<a href="dashboard.html" class="btn btn-small" style="text-decoration:none;text-align:center;">Dashboard</a>' +
+      '</div></div>'
+    rs.scrollIntoView({ behavior: 'smooth' })
+  }
+</script>
+</body>
+</html>
